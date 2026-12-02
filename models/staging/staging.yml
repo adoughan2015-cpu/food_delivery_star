@@ -1,0 +1,59 @@
+version: 2
+
+sources:
+  - name: final_project
+    description: The five raw tables I profiled in Milestone 1.
+    schema: final_project
+    tables:
+      - name: fp_customers
+      - name: fp_drivers
+      - name: fp_menu_items
+      - name: fp_orders
+      - name: fp_restaurants
+        columns:
+          - name: restaurant_id
+            description: >
+              The unique_key of snap_restaurants, which reads this table directly.
+              If one id appeared twice, the first snapshot run would store two current
+              versions of that restaurant and later runs would fail on the MERGE.
+              Before that failure, every order at that restaurant would join to dim_restaurant
+              twice and its gross_amount and commission_amount in fct_order_lines would double.
+            tests:
+              - unique
+              - not_null
+
+models:
+  - name: stg_customers
+    description: One row per customer from the master list (200 rows).
+
+  - name: stg_drivers
+    description: One row per driver (30 rows).
+
+  - name: stg_menu_items
+    description: One row per menu item (214 rows, including item 51, which was never ordered).
+
+  - name: stg_restaurants
+    description: One row per restaurant (42 rows). Names trimmed, cuisine lowercased.
+
+  - name: stg_orders
+    description: >
+      One row per line of fp_orders (5,011 rows). Status and payment lowercased,
+      money cast to NUMERIC. Nothing is merged or removed here.
+    columns:
+      - name: order_status
+        description: >
+          Five spellings in the raw data (delivered, Delivered, DELIVERED, cancelled,
+          Cancelled). Every revenue query filters on order_status = 'delivered'. If a capital
+          letter slipped through, that filter would miss rows without any error. In Milestone 1,
+          a filter on 'Delivered' caught only 1,190 of 4,427 delivered rows.
+        tests:
+          - accepted_values:
+              values: ['delivered', 'cancelled']
+      - name: tip
+        description: >
+          Tip is recorded once per order and copied onto every line. int_orders folds lines
+          into orders with SELECT DISTINCT. If two lines of one order ever disagreed on tip,
+          that order would come out twice. fct_orders would then count it twice, and its tip
+          would be added twice to every tip total.
+        tests:
+          - one_value_per_order

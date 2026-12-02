@@ -1,0 +1,100 @@
+version: 2
+
+models:
+  - name: dim_customer
+    description: Type 1 customer dimension. One row per customer (200 rows).
+    columns:
+      - name: customer_key
+        description: >
+          Surrogate key (FARM_FINGERPRINT of customer_id). Both fact tables join here.
+          A duplicate key would repeat every line of that customer's orders, so revenue by
+          loyalty tier or city would count that customer twice.
+        tests:
+          - unique
+
+  - name: dim_restaurant
+    description: >
+      Type 2 on commission_rate, Type 1 on everything else. One row per restaurant
+      version (42 rows until a rate changes).
+    columns:
+      - name: restaurant_key
+        description: >
+          Surrogate key for one version. If two versions shared a key, the facts could not
+          tell which commission_rate an order was charged at.
+        tests:
+          - unique
+      - name: restaurant_id
+        description: >
+          Only one version per restaurant may be current. Two current rows would mean the
+          snapshot history is broken and the date ranges overlap. Orders would then join to
+          both versions, doubling that restaurant's gross_amount and commission_amount.
+        tests:
+          - unique:
+              config:
+                where: "is_current = 'Y'"
+      - name: is_current
+        description: >
+          'Y' for the version in force today, 'N' for closed ones. Any other value would
+          make a "current rate" filter return nothing for that restaurant.
+        tests:
+          - accepted_values:
+              values: ['Y', 'N']
+
+  - name: dim_menu_item
+    description: Type 1 menu item dimension. One row per item, all 214.
+
+  - name: dim_driver
+    description: Type 1 driver dimension. One row per driver (30 rows).
+
+  - name: dim_date
+    description: One row per day for 2024 and 2025.
+
+  - name: fct_order_lines
+    description: Grain is one menu item on one customer order (4,988 rows).
+    columns:
+      - name: order_line_id
+        description: >
+          order_id and item_id joined, which is the grain. In the raw data, 23 order/item
+          pairs appear twice. If int_order_lines stopped adding them together, those lines
+          would be counted twice in every revenue total, and this test would be the first
+          to say so.
+        tests:
+          - unique
+          - not_null
+      - name: date_key
+        description: >
+          dim_date only covers 2024 and 2025. An order dated outside that range would have
+          no calendar row and would drop out of every monthly report that joins to dim_date.
+        tests:
+          - relationships:
+              to: ref('dim_date')
+              field: date_key
+      - name: restaurant_key
+        description: >
+          Picked by order date from dim_restaurant. A null means the order date fell in a gap
+          between two versions. That line would then have no commission_rate, and its
+          commission_amount would be null and drop out of commission totals.
+        tests:
+          - not_null
+          - relationships:
+              to: ref('dim_restaurant')
+              field: restaurant_key
+      - name: gross_amount
+        description: >
+          quantity x unit price, null on the placeholder lines. Custom test: the fact total
+          must match the source total for real lines (quantity not 99). A fan-out in the
+          Type 2 restaurant join would push it up. A line lost on the way would pull it down.
+        tests:
+          - reconciles_with_stg_orders
+
+  - name: fct_orders
+    description: Grain is one customer order (2,600 rows). Holds the tip.
+    columns:
+      - name: order_id
+        description: >
+          One row per order is what makes tip_amount safe to add up. A repeated order
+          would add its tip twice, which is the line-grain mistake (11,233.00 against
+          5,831.50) this table exists to avoid.
+        tests:
+          - unique
+          - not_null
