@@ -176,7 +176,7 @@ Only one attribute keeps history: `commission_rate` on `dim_restaurant`.
 
 The hardest call was where version 1 starts. The snapshot first ran in 2026, after every order, so a version starting that day would match nothing. I backdated version 1 to 1900-01-01. That claims today's rates are the rates those orders paid, which the data can't prove. I wrote the same note into `dim_restaurant.sql`.
 
-**I tested it.** I moved Smoke Stack #3 (restaurant 28) from 20% to 15% in the source and ran `dbt snapshot` and `dbt run` again. The 20% row closed on 2026-12-02 and a 15% row opened with a new key. All 169 delivered orders still point to the 20% version, so the 1,432.72 already earned stayed put. A plain overwrite would have turned it into 1,074.54 without any error. That change is still in my source, which is why my `dim_restaurant` has 43 rows instead of 42.
+**I tested it.** I moved Smoke Stack #3 (restaurant 28) from 20% to 15% in the source and ran `dbt snapshot` and `dbt run` again. The 20% row closed on 2026-12-02 and a 15% row opened with a new key. All 169 delivered orders still point to the 20% version, so the 1,432.72 already earned stayed put. A plain overwrite would have turned it into 1,074.54 without any error. Then it got a second test I didn't plan. My raw tables vanished in December (see the limits below), and the fresh copy from `data/` has Smoke Stack #3 on 20% again. The snapshot closed the 15% row and opened a third version, so my `dim_restaurant` has 44 rows: 42 restaurants plus two extra versions of Smoke Stack #3. The 169 orders still point to the first 20% row.
 
 ## The dbt pipeline
 
@@ -214,7 +214,6 @@ The DAG, written as "what each model is built from":
 The dashboard is declared as a dbt exposure in `models/marts/exposures.yml`, so it shows up at the end of the lineage graph in `dbt docs` and I can see which models it depends on before I change one.
 
 ![dbt lineage graph with the exposure](docs/lineage.png)
-<!-- screenshot: dbt docs lineage graph, with the dashboard exposure on the right. save it as docs/lineage.png -->
 
 ## How I test it
 
@@ -243,7 +242,6 @@ from fp_star.fct_orders;
 ```
 
 ![dbt test, PASS=16](docs/dbt_test.png)
-<!-- screenshot: dbt test output ending in PASS=16. save it as docs/dbt_test.png -->
 
 ## The dashboard
 
@@ -254,7 +252,6 @@ from fp_star.fct_orders;
 **Model:** nine many-to-one relationships, single direction, from the dimensions to the facts. `dim_date`, `dim_customer`, `dim_restaurant` and `dim_driver` each connect to both facts. `dim_menu_item` connects only to `fct_order_lines`, because a whole order has no single item.
 
 ![power bi model view](docs/model_view.png)
-<!-- screenshot: power bi model view showing both facts and the five dimensions. save it as docs/model_view.png -->
 
 **Measures (DAX)**
 
@@ -291,13 +288,10 @@ year month = dim_date[year] & "-" & FORMAT ( dim_date[month_number], "00" )
 **To refresh:** run dbt, then open the file and click **Home > Refresh**.
 
 ![page 1, revenue](dashboard/page1_revenue.png)
-<!-- screenshot: page 1 with no slicer selected. save it as dashboard/page1_revenue.png -->
 
 ![page 2, restaurants](dashboard/page2_restaurants.png)
-<!-- screenshot: page 2 with no slicer selected. save it as dashboard/page2_restaurants.png -->
 
 ![page 3, cancellations](dashboard/page3_cancellations.png)
-<!-- screenshot: page 3 with no slicer selected. save it as dashboard/page3_cancellations.png -->
 
 ## Assumptions and limitations
 
@@ -311,7 +305,8 @@ I'd rather list these than have someone find them later.
 - **The tier slicer shows today's tier.** `dim_customer` is Type 1, so an order from someone who was upgraded counts under their new tier.
 - **51 orders are dated before their driver's hire date.** They're still in the facts (Milestone 2, Q8). The next test I'd add is a warning-level one that counts them.
 - **Restaurants 41 and 42 are in `dim_restaurant` but have no orders,** so they never show up in the report. They look like retyped copies of restaurants 1 and 2.
-- **Smoke Stack #3 is on 15% now.** My Type 2 test changed the source. On a fresh load it is 20% and `dim_restaurant` has 42 rows.
+- **My raw tables vanished once.** Before this milestone the five `fp_` tables were gone from BigQuery, most likely because of the 60-day expiry BigQuery puts on tables made in its free sandbox. I reloaded them from `data/` and rebuilt. If `dbt snapshot` ever says `fp_restaurants` was not found, check this first.
+- **`dim_restaurant` has 44 rows, not 42.** That's my Type 2 test plus the reload above (see SCD decisions). A fresh build has 42.
 - **February 2025 has only four days.** That's why the last point on the revenue line drops to 554.58.
 - **The report is a snapshot.** Import mode shows the data from the last refresh, and the star is only as fresh as the last dbt run.
 
@@ -319,14 +314,14 @@ I'd rather list these than have someone find them later.
 
 The quickest way needs nothing but a browser: Google Cloud Shell has `git`, `bq` and Python already, and it's signed in as you.
 
-**1. Open Cloud Shell and get the code.** In the Google Cloud console, pick a project (the free BigQuery sandbox works), click the `>_` button at the top right, then:
+**1. Open Cloud Shell and get the code.** In the Google Cloud console, pick a project (the free BigQuery sandbox is fine for one full build, but step 6 needs billing turned on), click the `>_` button at the top right, then:
 
 ```bash
 git clone https://github.com/adoughan2015-cpu/food_delivery_star.git
 cd food_delivery_star
 ```
 
-**2. Load the raw data.** I spell out each schema because auto-detect would read `zip` as a number and drop the zero from Boston's 02108.
+**2. Load the raw data.** I spell out each schema because auto-detect would read `zip` as a number and drop the zero from Boston's 02108. If the tables are already there, add `--replace` to each `bq load`, or you'll get a second copy of every row.
 
 ```bash
 bq --location=US mk --dataset final_project
@@ -396,7 +391,7 @@ union all select 'dim_date', count(*) from fp_star.dim_date;
 
 You should get 4,988, 2,600, 200, 42, 214, 30 and 731.
 
-**6. (Optional) Replay my Type 2 test.** This changes your source table for good, so try it in a spare project:
+**6. (Optional) Replay my Type 2 test.** This changes your source table for good, so try it in a spare project with billing turned on. The sandbox blocks `update`, and a second `dbt snapshot` runs a `merge`, which it blocks too:
 
 ```bash
 bq query --use_legacy_sql=false 'update final_project.fp_restaurants set commission_rate = 0.15 where restaurant_id = 28'
