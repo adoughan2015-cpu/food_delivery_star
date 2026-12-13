@@ -1,0 +1,22 @@
+version: 2
+
+exposures:
+  - name: food_delivery_star_dashboard
+    label: Food delivery star (Power BI)
+    type: dashboard
+    maturity: medium
+    url: https://github.com/adoughan2015-cpu/food_delivery_star/tree/main/dashboard
+    description: >
+      Three-page Power BI report: revenue by cuisine, restaurants we lost against monthly
+      revenue, and cancellation rate by customer state. Import mode, refreshed after each
+      dbt run. It reads only the marts below, never final_project.
+    depends_on:
+      - ref('fct_order_lines')
+      - ref('fct_orders')
+      - ref('dim_customer')
+      - ref('dim_date')
+      - ref('dim_driver')
+      - ref('dim_menu_item')
+      - ref('dim_restaurant')
+    owner:
+      name: Anthony
